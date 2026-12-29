@@ -29,7 +29,7 @@ jobs:
   deploy:
     name: Deploy website to S3 and CloudFront
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
       - name: Require the main branch
@@ -57,36 +57,56 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Validate website files
-        shell: bash
+      - name: Configure Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Playwright browsers
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Build and test production frontend
+        working-directory: frontend
+        env:
+          CI: "true"
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run test:ci
+
+      - name: Validate production export
+        working-directory: frontend
         run: |
           set -euo pipefail
 
-          REQUIRED_FILES=(
-            "website/index.html"
-            "website/styles.css"
-            "website/app.js"
-          )
+          test -s out/index.html
+          test -s out/motion.js
+          test -s out/resume.pdf
+          test -d out/_next/static
 
-          for FILE in "${REQUIRED_FILES[@]}"; do
-            if [ ! -s "${FILE}" ]; then
-              echo "::error::Required file is missing or empty: ${FILE}"
-              exit 1
-            fi
+          cmp public/resume.pdf out/resume.pdf
 
-            echo "PASS: ${FILE} exists and is not empty."
-          done
+          grep -q 'inquiry-form' out/index.html
+          grep -q 'resume.pdf' out/index.html
+          grep -q 'linkedin.com' out/index.html
+          grep -q 'Technical skills' out/index.html
+          grep -q 'AgentEmu' out/index.html
 
-          echo
-          echo "Files prepared for deployment:"
-          find website -maxdepth 2 -type f -print | sort
+          if find out -type f -name '* 2.*' | grep .; then
+            echo "Unexpected duplicate files detected."
+            exit 1
+          fi
 
-      - name: Test frontend inquiry behavior
-        shell: bash
-        run: |
-          set -euo pipefail
+          echo "Production export validated."
+          du -sh out
 
-          node tests/test_frontend_inquiry.js
+      - name: Test existing inquiry behavior
+        run: node tests/test_frontend_inquiry.js
 
       - name: Configure AWS credentials through OIDC
         uses: aws-actions/configure-aws-credentials@v6
@@ -131,56 +151,40 @@ jobs:
               ;;
           esac
 
-      - name: Preview S3 synchronization
-        shell: bash
+      - name: Preview production upload
         run: |
           set -euo pipefail
+          aws s3 sync frontend/out/ "s3://${S3_BUCKET}/" --dryrun --no-follow-symlinks
 
-          aws s3 sync \
-            website/ \
-            "s3://${S3_BUCKET}/" \
-            --delete \
-            --dryrun
-
-      - name: Deploy website to S3
-        shell: bash
+      - name: Upload Next.js static assets
         run: |
           set -euo pipefail
+          aws s3 cp frontend/out/_next/static/ "s3://${S3_BUCKET}/_next/static/" --recursive --no-follow-symlinks --cache-control "public,max-age=31536000,immutable" --only-show-errors
 
-          aws s3 sync \
-            website/ \
-            "s3://${S3_BUCKET}/" \
-            --delete \
-            --only-show-errors
-
-          echo "PASS: Website synchronized to S3."
-
-      - name: Verify deployed S3 objects
-        shell: bash
+      - name: Upload supporting website files
         run: |
           set -euo pipefail
+          aws s3 cp frontend/out/ "s3://${S3_BUCKET}/" --recursive --no-follow-symlinks --exclude "_next/static/*" --exclude "index.html" --cache-control "public,max-age=0,must-revalidate" --only-show-errors
 
-          aws s3api head-object \
-            --bucket "${S3_BUCKET}" \
-            --key index.html \
-            >/dev/null
+      - name: Verify supporting files before publishing
+        run: |
+          set -euo pipefail
+          for FILE in motion.js resume.pdf; do
+            aws s3 cp "s3://${S3_BUCKET}/${FILE}" "$RUNNER_TEMP/${FILE}" --only-show-errors
+            cmp "frontend/out/${FILE}" "$RUNNER_TEMP/${FILE}"
+          done
 
-          aws s3api head-object \
-            --bucket "${S3_BUCKET}" \
-            --key styles.css \
-            >/dev/null
+      - name: Publish production homepage
+        run: |
+          set -euo pipefail
+          aws s3 cp frontend/out/index.html "s3://${S3_BUCKET}/index.html" --content-type "text/html; charset=utf-8" --cache-control "public,max-age=0,must-revalidate" --only-show-errors
 
-          aws s3api head-object \
-            --bucket "${S3_BUCKET}" \
-            --key app.js \
-            >/dev/null
-
-          echo "PASS: Required objects exist in the deployment bucket."
-
-          aws s3api list-objects-v2 \
-            --bucket "${S3_BUCKET}" \
-            --query 'Contents[].{Key:Key,Size:Size,Modified:LastModified}' \
-            --output table
+      - name: Verify deployed homepage
+        run: |
+          set -euo pipefail
+          aws s3 cp "s3://${S3_BUCKET}/index.html" "$RUNNER_TEMP/deployed-index.html" --only-show-errors
+          cmp frontend/out/index.html "$RUNNER_TEMP/deployed-index.html"
+          echo "Production homepage verified."
 
       - name: Invalidate CloudFront cache
         id: invalidate
@@ -211,67 +215,24 @@ jobs:
           echo "PASS: CloudFront invalidation completed."
 
       - name: Verify live CloudFront deployment
-        shell: bash
         run: |
           set -euo pipefail
 
-          curl \
-            --fail \
-            --silent \
-            --show-error \
-            --retry 5 \
-            --retry-delay 5 \
-            "${CLOUDFRONT_URL}/index.html" \
-            --output /tmp/live-index.html
+          for FILE in index.html motion.js resume.pdf; do
+            curl -fsS --retry 3 --max-time 30 "${CLOUDFRONT_URL}/${FILE}" -o "$RUNNER_TEMP/live-${FILE}"
+            cmp "frontend/out/${FILE}" "$RUNNER_TEMP/live-${FILE}"
+            echo "Verified ${FILE}"
+          done
 
-          curl \
-            --fail \
-            --silent \
-            --show-error \
-            --retry 5 \
-            --retry-delay 5 \
-            "${CLOUDFRONT_URL}/styles.css" \
-            --output /tmp/live-styles.css
+          curl -fsS --retry 3 --max-time 30 "${CLOUDFRONT_URL}/" -o "$RUNNER_TEMP/live-homepage.html"
 
-          curl \
-            --fail \
-            --silent \
-            --show-error \
-            --retry 5 \
-            --retry-delay 5 \
-            "${CLOUDFRONT_URL}/app.js" \
-            --output /tmp/live-app.js
+          cmp frontend/out/index.html "$RUNNER_TEMP/live-homepage.html"
 
-          if ! cmp --silent website/index.html /tmp/live-index.html; then
-            echo "::error::Live index.html does not match the repository version."
-            exit 1
-          fi
+          grep -q 'inquiry-form' "$RUNNER_TEMP/live-homepage.html"
+          grep -q 'AgentEmu' "$RUNNER_TEMP/live-homepage.html"
+          grep -q 'resume.pdf' "$RUNNER_TEMP/live-homepage.html"
 
-          if ! cmp --silent website/styles.css /tmp/live-styles.css; then
-            echo "::error::Live styles.css does not match the repository version."
-            exit 1
-          fi
-
-          if ! cmp --silent website/app.js /tmp/live-app.js; then
-            echo "::error::Live app.js does not match the repository version."
-            exit 1
-          fi
-
-          ROOT_STATUS="$(
-            curl \
-              --silent \
-              --output /dev/null \
-              --write-out '%{http_code}' \
-              "${CLOUDFRONT_URL}/"
-          )"
-
-          if [ "${ROOT_STATUS}" != "200" ]; then
-            echo "::error::CloudFront root returned HTTP ${ROOT_STATUS}."
-            exit 1
-          fi
-
-          echo "PASS: CloudFront returned HTTP 200."
-          echo "PASS: Live files match the repository versions."
+          echo "CloudFront production content verified."
 
       - name: Confirm direct S3 access remains blocked
         shell: bash
