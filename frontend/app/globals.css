@@ -20,3 +20,129 @@ main section:first-child{text-align:left;max-width:1170px;margin:auto}details{bo
 figure{margin:clamp(58px,8vw,98px) auto}
 figure i{will-change:transform;pointer-events:none;transition:filter .55s}
 #floatControl{display:block;margin:-38px auto 23px;color:#505056;font-size:13px;padding:8px 14px;border-radius:24px;background:#f5f5f7}
+
+
+/* Portfolio V7 professional content */
+
+.professional-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 26px;
+  margin: 42px auto 0;
+}
+
+.professional-links a {
+  font-size: 18px;
+  transition: opacity .3s;
+}
+
+.professional-links a:hover {
+  opacity: .75;
+}
+
+#about .resume-download {
+  background: #0071e3;
+  color: white;
+  padding: 14px 27px;
+  border-radius: 40px;
+  text-decoration: none;
+}
+
+.professional-experience {
+  background: #000;
+  color: #f5f5f7;
+}
+
+.professional-education {
+  background: #f5f5f7;
+  color: #1d1d1f;
+}
+
+.professional-entry {
+  max-width: 850px;
+  margin: 72px auto 0;
+}
+
+.professional-entry span {
+  display: block;
+  font-size: 17px;
+  color: #86868b;
+  margin-bottom: 14px;
+  font-weight: 500;
+}
+
+.professional-entry h3 {
+  font-size: clamp(30px, 4.5vw, 58px);
+  letter-spacing: -.05em;
+}
+
+.professional-entry h4 {
+  font-size: clamp(18px, 2vw, 24px);
+  font-weight: 500;
+  margin: 17px 0;
+  color: #a1a1a6;
+}
+
+.professional-experience p {
+  color: #a1a1a6;
+}
+
+.professional-education p {
+  color: #515154;
+}
+
+.professional-skills {
+  background: #fff;
+  color: #1d1d1f;
+}
+
+.skill-list {
+  max-width: 900px;
+  margin: 70px auto 0;
+  text-align: left;
+}
+
+.skill-list > div {
+  border-top: 1px solid #d2d2d7;
+  padding: 34px 0;
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 32px;
+  align-items: center;
+}
+
+.skill-list h3 {
+  font-size: clamp(25px, 3vw, 38px);
+}
+
+.skill-list p {
+  font-size: 20px;
+  line-height: 1.65;
+  margin: 0;
+  color: #515154;
+}
+
+@media (max-width: 760px) {
+  .skill-list > div {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .professional-links {
+    gap: 20px;
+  }
+
+  .professional-entry {
+    margin-top: 50px;
+  }
+
+  .skill-list p {
+    font-size: 17px;
+  }
+
+  .nav-contact {
+    display: none;
+  }
+}
